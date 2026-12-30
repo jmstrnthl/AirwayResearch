@@ -10,10 +10,10 @@ from GROUPS; if its trial counts don't add up to the number of trials found,
 the condition labels and bar chart are skipped.
 
 The peak is each sensor's highest point in the trial. For conditions marked
-"first" in GROUPS, only the part of the trial up to the end of the first
-anterior trachea peak counts, on both sensors. That leaves out the later forces
-from pulling the dynamic introducer back through the ETT. The part left out is
-drawn faded.
+"withdrawal" in GROUPS, only the part of the trial before the dynamic introducer
+starts to come back out counts, on both sensors, so placing the introducer and
+sliding the ETT in over it both count. Those times were read from the test video
+and are listed per file in WITHDRAWAL_START. The part left out is drawn faded.
 
 The bar chart also marks the peak forces predicted by the shooting solver in
 Shooting_Solver (see MODEL), as a range across its pinned and fixed
@@ -42,12 +42,18 @@ CHANNELS = [  # (CSV column, name, line color)
 GROUPS = [  # (test condition, number of trials, peak rule), in run order
     ("Rigid Stylet + Standard ETT", 3, "highest"),
     ("Rigid Stylet + Reinforced ETT", 3, "highest"),
-    ("Dynamic Introducer + Standard ETT", 3, "first"),
-    ("Dynamic Introducer + Reinforced ETT", 5, "first"),
+    ("Dynamic Introducer + Standard ETT", 3, "withdrawal"),
+    ("Dynamic Introducer + Reinforced ETT", 5, "withdrawal"),
 ]
-FIRST_PEAK_CHANNEL = 0     # index into CHANNELS whose first peak sets the cutoff
-FIRST_PEAK_MIN_N = 0.5     # a first peak must reach at least this force (N)
-FIRST_PEAK_DROP = 0.4      # it ends once force falls below this * its maximum
+# {CSV name without .csv: {trial number: seconds of the last counted reading}}
+# Each is the last reading visible on the laptop in the video before the
+# introducer starts to move back out. Good to about one reading (0.25 s).
+WITHDRAWAL_START = {
+    "LarynxData_29122026_1459": {   # video: IMG_0326.MOV
+        7: 127.4, 8: 164.7, 9: 199.2, 10: 253.8,
+        11: 296.1, 12: 329.8, 13: 363.8, 14: 422.0,
+    },
+}
 ONSET_THRESHOLD_N = 0.05   # force above this (N) on either channel = in a trial
 MERGE_GAP_S = 3.0          # quiet gaps shorter than this stay in the same trial
 MIN_TRIAL_PEAK_N = 0.1     # ignore trials that never exceed this on any channel
@@ -57,7 +63,7 @@ MIN_TRIAL_PEAK_N = 0.1     # ignore trials that never exceed this on any channel
 MODEL = dict(
     solver=(Path(__file__).resolve().parents[2] / "Shooting_Solver"
             / "261028_ett_shooting_solver_v3_springb.py"),
-    E_MPa=14.5, od_mm=9.0, id_mm=6.5,
+    E_MPa=14.5, od_mm=8.9, id_mm=6.5,
     A=(40.8, -0.5), B=(0.0, 0.0),
     C=[(-33.6, -5.3), (-38.7, -8.0), (-49.3, -13.1), (-58.9, -17.8),
        (-68.92, -22.7)],
@@ -127,15 +133,36 @@ def find_trials(t, force):
             if strongest[s:e].max() >= MIN_TRIAL_PEAK_N]
 
 
-def first_peak_end(y):
-    """Index where the first peak in y has ended (len(y) if it never does)."""
-    best = 0
-    for i, v in enumerate(y):
-        if v > y[best]:
-            best = i
-        elif y[best] >= FIRST_PEAK_MIN_N and v < FIRST_PEAK_DROP * y[best]:
-            return i
-    return len(y)
+def assign_groups(stem, t, trials):
+    """Return (groups, cutoffs) for the trials of the file named stem.
+
+    groups = [(label, [trial indices])]; cutoffs[k] = sample index where trial k
+    stops counting. groups is empty if GROUPS or WITHDRAWAL_START doesn't fit.
+    """
+    ends = [e for _, e in trials]
+    n_expected = sum(n for _, n, _ in GROUPS)
+    if n_expected != len(trials):
+        print(f"WARNING: GROUPS covers {n_expected} trials but {len(trials)} "
+              "were found; skipping conditions, cutoffs and bar chart.")
+        return [], ends
+    groups, cutoffs, first = [], list(ends), 0
+    times = WITHDRAWAL_START.get(stem, {})
+    for label, n, rule in GROUPS:
+        members = list(range(first, first + n))
+        groups.append((label, members))
+        first += n
+        if rule != "withdrawal":
+            continue
+        for k in members:
+            s, e = trials[k]
+            # +0.1: times are rounded, and readings are 0.25 s apart
+            cut = int(np.searchsorted(t, times.get(k + 1, -1) + 0.1))
+            if not s < cut <= e:
+                print(f"WARNING: no valid WITHDRAWAL_START for T{k + 1} of "
+                      f"{stem}; skipping conditions, cutoffs and bar chart.")
+                return [], ends
+            cutoffs[k] = cut
+    return groups, cutoffs
 
 
 def main():
@@ -149,25 +176,7 @@ def main():
 
     max_n = force.max()
 
-    # groups = [(label, [trial indices])], or empty if GROUPS doesn't fit
-    # cutoffs[k] = sample index where trial k stops counting
-    groups = []
-    cutoffs = [e for _, e in trials]
-    n_expected = sum(n for _, n, _ in GROUPS)
-    if n_expected == len(trials):
-        first = 0
-        for label, n, rule in GROUPS:
-            members = list(range(first, first + n))
-            groups.append((label, members))
-            if rule == "first":
-                for k in members:
-                    s, e = trials[k]
-                    cutoffs[k] = s + first_peak_end(
-                        force[s:e, FIRST_PEAK_CHANNEL])
-            first += n
-    else:
-        print(f"WARNING: GROUPS covers {n_expected} trials but {len(trials)} "
-              "were found; skipping condition labels and bar chart.")
+    groups, cutoffs = assign_groups(csv_path.stem, t, trials)
 
     # peaks[k, c] = sample index of channel c's maximum before trial k's cutoff
     peaks = np.array([s + force[s:cut].argmax(axis=0)
@@ -310,8 +319,11 @@ def plot_bars(csv_path, t, force_norm, trials, peaks, groups, max_n, excluded):
     ax.set_title("Average Peak Force by Condition (mean ± SD)", fontsize=13)
     ax.grid(True, axis="y", alpha=0.3, zorder=0)
     ax.spines[["top", "right"]].set_visible(False)
-    ranges = ", ".join(f"{name.lower()} {lo:.1f}–{hi:.1f} N" for (_, name, _),
-                       (lo, hi) in zip(CHANNELS, model))
+    ranges = []
+    for (_, name, _), limits in zip(CHANNELS, model):
+        lo, hi = (f"{v:.1f}" for v in limits)
+        ranges.append(f"{name.lower()} {lo if lo == hi else f'{lo}–{hi}'} N")
+    ranges = ", ".join(ranges)
     ax.add_patch(plt.Rectangle((0, 0), 0, 0, linestyle="--", linewidth=1.8,
                                facecolor=to_rgba(MODEL_COLOR, 0.22),
                                edgecolor=MODEL_COLOR,
@@ -326,8 +338,9 @@ def plot_bars(csv_path, t, force_norm, trials, peaks, groups, max_n, excluded):
              ha="center", va="bottom", fontsize=13)
 
     if excluded.any():
-        fig.text(0.98, 0.008, "Dynamic introducer: peaks taken up to the end of "
-                 "the first anterior trachea peak; later forces (faded) excluded.",
+        fig.text(0.98, 0.008, "Dynamic introducer: peaks taken up to the start "
+                 "of introducer withdrawal (from video); later forces (faded) "
+                 "excluded.",
                  ha="right", va="bottom", fontsize=9, color="#52514e")
 
     out_png = csv_path.with_name(csv_path.stem + "_two_channel_groups.png")
