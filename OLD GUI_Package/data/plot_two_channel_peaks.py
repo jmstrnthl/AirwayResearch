@@ -16,7 +16,8 @@ from pulling the dynamic introducer back through the ETT. The part left out is
 drawn faded.
 
 The bar chart also marks the peak forces predicted by the shooting solver in
-Shooting_Solver (see MODEL), as a range across its three support types. The
+Shooting_Solver (see MODEL), as a range across its pinned and fixed
+support types. The
 model is a plain PVC tube with no stylet or introducer, so it is only drawn for
 the conditions listed in MODEL["conditions"].
 
@@ -61,8 +62,11 @@ MODEL = dict(
     C=[(-33.6, -5.3), (-38.7, -8.0), (-49.3, -13.1), (-58.9, -17.8),
        (-68.92, -22.7)],
     wall_angles=[29.5 - 180, 26.3 - 180, 25.9 - 180, 26.2 - 180, 25.7 - 180],
-    mu=0.7, kappa0=-1 / 140,
-    supports=("cantilever", "pinned", "fixed"),
+    mu=0.3,              # friction, lubricated tube (estimate, not measured)
+    kappa0=-1 / 140,
+    # "cantilever" is left out: it clamps the tube at the arytenoids, so there is
+    # no glottis support and the arytenoid force comes out too low.
+    supports=("pinned", "fixed"),
     outputs=("C_wall_normal", "B_normal"),   # solver output for each CHANNEL
     conditions=("Rigid Stylet + Standard ETT",),
 )
