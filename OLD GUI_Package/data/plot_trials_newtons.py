@@ -4,9 +4,10 @@ With no trial numbers: the full recording, with each trial's peaks labeled.
 With trial numbers: one detailed figure per trial, every distinct peak labeled
 with its force and time.
 
-Filled dots are the peaks counted in the bar chart. For dynamic introducer
-trials, open gray dots are the highest force during introducer withdrawal
-(timed from the test video), which the bar chart leaves out.
+Filled dots are the peaks counted in the bar chart. In the full recording,
+open gray dots mark trials where the force went higher once the stylet or
+introducer started coming out (timed from the test video); the bar chart leaves
+those out.
 
 Usage:
     python plot_trials_newtons.py path/to/file.csv
@@ -45,7 +46,7 @@ def withdrawal_peak(y, cut, e):
 
 
 def plot_full(csv_path, t, force, trials, info):
-    fig, axes = plt.subplots(len(CHANNELS), 1, figsize=(20, 11), sharex=True,
+    fig, axes = plt.subplots(len(CHANNELS), 1, figsize=(25, 11), sharex=True,
                              sharey=True)
     top = force.max()
     for c, (ax, (_, name, color)) in enumerate(zip(axes, CHANNELS)):
@@ -55,15 +56,11 @@ def plot_full(csv_path, t, force, trials, info):
                  for (s, _), (_, cut) in zip(trials, info)]
         for k, ((s, e), (_, cut), i) in enumerate(zip(trials, info, peaks)):
             ax.axvspan(t[s], t[e - 1], color="#888888", alpha=0.12, linewidth=0)
-            # Lean labels apart when neighboring peaks are close together.
-            ha, dx = "center", 0
-            if k + 1 < len(peaks) and t[peaks[k + 1]] - t[i] < 12:
-                ha, dx = "right", 6
-            elif k and t[i] - t[peaks[k - 1]] < 10:
-                ha, dx = "left", -6
             # With a withdrawal peak: counted label to the left, gray to the right.
             j = withdrawal_peak(y, cut, e)
-            dy = 7
+            if j is not None and y[j] <= y[i] + 0.02:
+                j = None   # only worth showing where it would change the peak
+            ha, dx, dy = "center", 0, 7
             if j is not None and t[j] - t[i] < 12:
                 ha, dx, dy = "right", -6, -4
             ax.plot(t[i], y[i], "o", color=color, markersize=7, zorder=4)
@@ -94,8 +91,8 @@ def plot_full(csv_path, t, force, trials, info):
     axes[-1].set_xlabel("Time (s)", fontsize=12)
     if any(cut < e for (_, e), (_, cut) in zip(trials, info)):
         fig.text(0.99, 0.005, "Filled dots: peaks used in the bar chart. Open "
-                 "gray dots: highest force during introducer withdrawal (not "
-                 "used).", ha="right", va="bottom", fontsize=10, color=GRAY)
+                 "gray dots: higher force reached after the stylet or "
+                 "introducer starts coming out (not used).", ha="right", va="bottom", fontsize=10, color=GRAY)
     fig.tight_layout(rect=(0, 0.02, 1, 1))
     return fig, csv_path.with_name(csv_path.stem + "_newtons.png")
 
@@ -140,7 +137,7 @@ def plot_trial(csv_path, t, force, trials, info, n):
                         f"{t[s]:.1f} s in the recording", fontsize=11)
     note = "filled dot = peak used in the bar chart"
     if cut < e:
-        note += "; dashed line = introducer starts coming out"
+        note += "; dashed line = stylet or introducer starts coming out"
     fig.suptitle(f"T{n}: {label}\n({note})", fontsize=14)
     fig.tight_layout()
     return fig, csv_path.with_name(f"{csv_path.stem}_T{n}_newtons.png")
